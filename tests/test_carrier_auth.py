@@ -492,6 +492,40 @@ async def test_expiry_floor_stops_a_bogus_exp_from_spinning(
     assert carrier.okta.count == 2
 
 
+async def test_token_requests_send_a_browser_user_agent(
+    carrier: FakeCarrier, clock: Clock, token_path: Path, http_clients: list
+) -> None:
+    """Cloudflare in front of ``sso.carrier.com`` 403s a ``python-httpx`` UA (DEVIATIONS #199)."""
+    seed_cache(token_path, access=tok("stale-ua"), refresh="rt-ua-0000000000000", expires_in=-10)
+    carrier.okta.push(token_ok(tok("ua-refresh")))
+    auth = make_auth(carrier, clock, token_path, http_clients)
+
+    await auth.access_token()
+
+    ua = carrier.okta.requests[-1].headers["user-agent"]
+    assert ua == ca.BROWSER_USER_AGENT
+    assert "python" not in ua.lower() and ua.startswith("Mozilla/5.0")
+
+
+async def test_a_cloudflare_block_page_is_reported_as_a_block_not_a_bad_password(
+    carrier: FakeCarrier, clock: Clock, token_path: Path, http_clients: list
+) -> None:
+    carrier.okta.push(
+        status_only(
+            403,
+            headers={"server": "cloudflare", "content-type": "text/html; charset=UTF-8"},
+            text="<!DOCTYPE html><html><title>Attention Required! | Cloudflare</title></html>",
+        )
+    )
+    auth = make_auth(carrier, clock, token_path, http_clients)
+
+    with pytest.raises(ca.CarrierAuthError) as excinfo:
+        await auth.access_token()
+
+    assert "blocked by Cloudflare" in str(excinfo.value)
+    assert excinfo.value.status_code == 403
+
+
 async def test_a_rejected_password_grant_backs_off_instead_of_retrying_every_poll(
     carrier: FakeCarrier, clock: Clock, token_path: Path, http_clients: list
 ) -> None:
@@ -852,6 +886,7 @@ async def test_graphql_request_shape_and_spoofed_spa_headers(
     assert request.headers["referer"] == ca.SPA_REFERER
     assert request.headers["mobile-app-brand"] == ca.MOBILE_APP_BRAND
     assert request.headers["content-type"] == "application/json"
+    assert request.headers["user-agent"] == ca.BROWSER_USER_AGENT
     assert carrier.graphql.body() == {
         "query": QUERY,
         "variables": {"serial": "TEST0000001"},

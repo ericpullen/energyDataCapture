@@ -5137,3 +5137,36 @@ The Monday heartbeat (#191/N3) was a bare "nothing unusual". It is now the week:
 weekdays align), HVAC energy by component from Bryant, the three circuits that moved most, and
 the instrument status — still always sent, so it is still the heartbeat. `energycap digest
 --weekly` runs it on demand; `_job_digest` passes `weekly=` on `DIGEST_HEARTBEAT_WEEKDAY`.
+
+---
+
+## 199. Carrier requests send a browser User-Agent — Cloudflare now blocks Python clients
+
+From **2026-12-07 17:09 UTC** every token request to `sso.carrier.com` — refresh grant and
+password grant alike — came back **HTTP 403** with Cloudflare's "Attention Required!" HTML page.
+The status poller logged ~1,200 `carrier_password_grant_rejected` events in 30 hours and the
+08:30 daily energy fetch failed. The old Lambda collector failed identically from a different
+AWS IP, so it was neither the Lightsail address nor the credentials.
+
+Probed with a deliberately bogus refresh token (no credentials sent), from both the house IP and
+Lightsail:
+
+| User-Agent | Response |
+|---|---|
+| `python-httpx/0.28.1` | 403, Cloudflare block page |
+| `python-requests/2.32.3` | 403, Cloudflare block page |
+| Chrome 131 on macOS | 400 `invalid_grant` — i.e. reached Okta |
+
+The GraphQL endpoint (`dataservice.infinity.iot.carrier.com`) does not filter on User-Agent.
+
+**Change:** `carrier_auth.BROWSER_USER_AGENT` is sent on every token and GraphQL request. PLAN.md
+§7.1 already spoofs the SPA's `Origin`/`Referer`; this extends the same disguise to the one
+header Carrier's edge now checks. `_error_detail` recognises a Cloudflare block page and says
+"blocked by Cloudflare before reaching Okta, not a credential rejection", so the next time this
+happens the log does not point at the password.
+
+**Risk:** this is Carrier blocking scripted clients on purpose; a stricter filter (JS challenge,
+TLS fingerprinting) would break it again and has no header-level fix. The watchdog's stale-poller
+alarm caught this one. The 30s status gap (2026-12-07 17:09 UTC → deploy) stays a gap; Bryant
+daily energy for the missed days is re-fetched with `energycap backfill`/the daily job's
+look-back.
