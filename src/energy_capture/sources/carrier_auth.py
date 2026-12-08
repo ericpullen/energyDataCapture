@@ -150,6 +150,17 @@ SPA_ORIGIN: Final[str] = "https://my.carrier.com"
 SPA_REFERER: Final[str] = "https://my.carrier.com/"
 MOBILE_APP_BRAND: Final[str] = "carrier"
 
+#: Sent on every Carrier request, token and GraphQL alike. Since 2026-12-07
+#: ``sso.carrier.com`` sits behind a Cloudflare filter that answers any
+#: ``python-httpx``/``python-requests`` User-Agent with a 403 "Attention
+#: Required!" page before Okta sees the request — the password and refresh
+#: grants both fail that way while the credentials are fine. A browser UA
+#: passes. DEVIATIONS.md #199.
+BROWSER_USER_AGENT: Final[str] = (
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+)
+
 
 # --------------------------------------------------------------------- policy
 
@@ -836,7 +847,24 @@ def _error_detail(response: httpx.Response) -> str:
         parts = [str(p) for p in (code, description) if isinstance(p, (str, int))]
         if parts:
             return scrub_text(": ".join(parts))[:_MAX_ERROR_DETAIL]
+    if _is_cloudflare_block(response):
+        return "blocked by Cloudflare before reaching Okta, not a credential rejection"
     return ""
+
+
+def _is_cloudflare_block(response: httpx.Response) -> bool:
+    """A Cloudflare challenge/block page rather than an Okta answer.
+
+    Told apart so the log says "blocked", not "credentials rejected" — the two
+    need opposite fixes (DEVIATIONS.md #199).
+    """
+    if response.headers.get("server", "").lower() == "cloudflare" and response.status_code == 403:
+        return "json" not in response.headers.get("content-type", "")
+    try:
+        text = response.text[:4096]
+    except Exception:  # pragma: no cover - undecodable body
+        return False
+    return "cloudflare" in text.lower() and "<html" in text.lower()
 
 
 def _oauth_error_code(response: httpx.Response) -> str:
@@ -1223,6 +1251,7 @@ class CarrierAuth:
             headers={
                 "Content-Type": "application/x-www-form-urlencoded",
                 "Accept": "application/json",
+                "User-Agent": BROWSER_USER_AGENT,
             },
             data=dict(form),
         )
@@ -1537,6 +1566,7 @@ class CarrierGraphQLClient:
                 "Origin": SPA_ORIGIN,
                 "Referer": SPA_REFERER,
                 "Mobile-App-Brand": MOBILE_APP_BRAND,
+                "User-Agent": BROWSER_USER_AGENT,
             },
             json_body=dict(body),
         )

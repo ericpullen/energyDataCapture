@@ -12,6 +12,15 @@ on 2026-08-18. `energycap-implementation` is merged and kept, not deleted.
 
 ---
 
+## Carrier login blocked by Cloudflare, fixed with a browser User-Agent — 2026-12-08
+
+From 2026-12-07 11:09 local every Carrier token request got a Cloudflare 403 for the
+`python-httpx` User-Agent; Bryant status and daily energy both stopped. The client now sends a
+browser UA (DEVIATIONS #199). The 30s Bryant status data for the outage is a permanent gap. The
+old `bryantDataCollector` Lambda is broken the same way and was deliberately left untouched.
+
+---
+
 ## The digest was rebuilt to page only when something is real — 2026-11-25
 
 It had pushed **every one of 46 days**, 41 of them truncated, three quarters about the one known
